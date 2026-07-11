@@ -1,0 +1,418 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Labyrinth Escape</title>
+    <style>
+        :root {
+            --bg-gradient: linear-gradient(135deg, #0f172a 0%, #1e1b4b 100%);
+            --panel-bg: rgba(30, 41, 59, 0.7);
+            --border-color: rgba(255, 255, 255, 0.1);
+            --text-color: #f8fafc;
+            --accent-color: #10b981;
+        }
+
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+            user-select: none;
+            -webkit-user-select: none;
+            font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
+        }
+
+        body {
+            background: var(--bg-gradient);
+            color: var(--text-color);
+            min-height: 100vh;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            overflow: hidden;
+            padding: 12px;
+        }
+
+        #game-container {
+            position: relative;
+            width: 100%;
+            max-width: 440px;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 12px;
+        }
+
+        /* Screen overlays */
+        .screen {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: rgba(15, 23, 42, 0.95);
+            backdrop-filter: blur(8px);
+            -webkit-backdrop-filter: blur(8px);
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            z-index: 20;
+            border-radius: 24px;
+            padding: 24px;
+            text-align: center;
+            border: 1px solid var(--border-color);
+            animation: fadeIn 0.3s ease-out;
+        }
+
+        .hidden {
+            display: none !important;
+        }
+
+        @keyframes fadeIn {
+            from { opacity: 0; }
+            to { opacity: 1; }
+        }
+
+        h1 {
+            font-size: 2.5rem;
+            font-weight: 800;
+            letter-spacing: -1px;
+            margin-bottom: 8px;
+            background: linear-gradient(45deg, #34d399, #3b82f6);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+        }
+
+        .subtitle {
+            font-size: 1rem;
+            color: #94a3b8;
+            margin-bottom: 32px;
+            line-height: 1.4;
+        }
+
+        .btn {
+            background: linear-gradient(135deg, #10b981 0%, #059669 100%);
+            color: white;
+            border: none;
+            padding: 14px 36px;
+            font-size: 1.15rem;
+            font-weight: 600;
+            border-radius: 14px;
+            cursor: pointer;
+            box-shadow: 0 4px 14px rgba(16, 185, 129, 0.3);
+            transition: transform 0.1s;
+            width: 80%;
+            max-width: 260px;
+        }
+
+        .btn:active {
+            transform: scale(0.97);
+        }
+
+        /* Top HUD Bar */
+        #hud {
+            width: 100%;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            background: var(--panel-bg);
+            padding: 12px 20px;
+            border-radius: 16px;
+            border: 1px solid var(--border-color);
+        }
+
+        .hud-item {
+            font-size: 1rem;
+            font-weight: 600;
+            color: #cbd5e1;
+        }
+
+        #timer-val {
+            color: #f59e0b;
+        }
+
+        /* Canvas Wrapper & Viewport styling */
+        #canvas-wrapper {
+            width: 100%;
+            aspect-ratio: 1 / 1;
+            background: #020617;
+            border-radius: 20px;
+            overflow: hidden;
+            border: 2px solid rgba(255, 255, 255, 0.05);
+            box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.5);
+            touch-action: none; /* Disables default multi-touch scaling/scrolling */
+        }
+
+        canvas {
+            width: 100%;
+            height: 100%;
+            display: block;
+        }
+
+        /* Interaction hint footer */
+        #footer {
+            font-size: 0.85rem;
+            color: #64748b;
+            text-align: center;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="game-container">
+        <div id="home-screen" class="screen">
+            <h1>LABYRINTH</h1>
+            <p class="subtitle">Swipe anywhere on the screen to guide the neon traveler to the matrix portal exit.</p>
+            <button class="btn" id="start-btn">START RUN</button>
+        </div>
+
+        <div id="win-screen" class="screen hidden">
+            <h1>ESCAPEED!</h1>
+            <p class="subtitle" id="time-summary">Completed in 0.0 seconds</p>
+            <button class="btn" id="restart-btn">NEXT LEVEL</button>
+        </div>
+
+        <div id="hud">
+            <span class="hud-item">Level: <span id="level-val">1</span></span>
+            <span class="hud-item">Time: <span id="timer-val">0.0s</span></span>
+        </div>
+
+        <div id="canvas-wrapper">
+            <canvas id="mazeCanvas"></canvas>
+        </div>
+
+        <div id="footer">
+            Swipe anywhere to move. Works with Arrow keys on desktop.
+        </div>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('mazeCanvas');
+        const ctx = canvas.getContext('2d');
+        
+        // Maze Matrix Configurations (Must be odd integers for wall framing logic)
+        let mazeCols = 15;
+        let mazeRows = 15;
+        let grid = [];
+        
+        // Game states tracking
+        let currentLevel = 1;
+        let startTime = null;
+        let animationFrameId = null;
+        let gameRunning = false;
+        
+        // Character coordinate paths
+        let player = { x: 1, y: 1 };
+        let exit = { x: 13, y: 13 };
+
+        // Touch swipe processing dynamics
+        let touchStartX = 0;
+        let touchStartY = 0;
+        const SWIPE_THRESHOLD = 30; // Min px travel to parse vector axis direction
+
+        // UI Element Hooks
+        const homeScreen = document.getElementById('home-screen');
+        const winScreen = document.getElementById('win-screen');
+        const levelVal = document.getElementById('level-val');
+        const timerVal = document.getElementById('timer-val');
+        const timeSummary = document.getElementById('time-summary');
+
+        document.getElementById('start-btn').addEventListener('click', initNewGame);
+        document.getElementById('restart-btn').addEventListener('click', initNewGame);
+
+        // Responsive Canvas Scaling Sync
+        function resizeCanvas() {
+            const size = Math.min(canvas.parentElement.clientWidth, 440);
+            canvas.width = size * window.devicePixelRatio;
+            canvas.height = size * window.devicePixelRatio;
+            ctx.scale(window.devicePixelRatio, window.devicePixelRatio);
+            if (gameRunning) draw();
+        }
+        window.addEventListener('resize', resizeCanvas);
+
+        function initNewGame() {
+            homeScreen.classList.add('hidden');
+            winScreen.classList.add('hidden');
+            
+            // Increment difficulty based on levels
+            if (!gameRunning) { 
+                currentLevel = 1;
+            } else {
+                currentLevel++;
+            }
+            
+            // Expand size safely up to screen visibility bounds
+            mazeCols = 13 + (Math.floor(currentLevel / 2) * 2);
+            mazeRows = 13 + (Math.floor(currentLevel / 2) * 2);
+            mazeCols = Math.min(mazeCols, 27);
+            mazeRows = Math.min(mazeRows, 27);
+
+            levelVal.textContent = currentLevel;
+            
+            generateMazeMatrix();
+            
+            player.x = 1;
+            player.y = 1;
+            exit.x = mazeCols - 2;
+            exit.y = mazeRows - 2;
+
+            resizeCanvas();
+            
+            gameRunning = true;
+            startTime = performance.now();
+            
+            if(animationFrameId) cancelAnimationFrame(animationFrameId);
+            updateTimerLoop();
+        }
+
+        // Generate absolute solvable paths using Prim's Randomized Algorithm
+        function generateMazeMatrix() {
+            grid = Array(mazeRows).fill(null).map(() => Array(mazeCols).fill(1)); // 1 = Wall, 0 = Path
+
+            const passages = [];
+            // Start state
+            grid[1][1] = 0;
+            addWallsToList(1, 1, passages);
+
+            while (passages.length > 0) {
+                const randIndex = Math.floor(Math.random() * passages.length);
+                const wall = passages[randIndex];
+                passages.splice(randIndex, 1);
+
+                const pr = wall.r + wall.dr;
+                const pc = wall.c + wall.dc;
+
+                if (pr > 0 && pr < mazeRows - 1 && pc > 0 && pc < mazeCols - 1) {
+                    if (grid[pr][pc] === 1) {
+                        grid[wall.r][wall.c] = 0;
+                        grid[pr][pc] = 0;
+                        addWallsToList(pr, pc, passages);
+                    }
+                }
+            }
+        }
+
+        function addWallsToList(r, c, list) {
+            const dirs = [
+                {r: -1, c: 0, dr: -1, dc: 0}, // Up
+                {r: 1, c: 0, dr: 1, dc: 0},   // Down
+                {r: 0, c: -1, dr: 0, dc: -1}, // Left
+                {r: 0, c: 1, dr: 0, dc: 1}    // Right
+            ];
+            dirs.forEach(d => {
+                const wr = r + d.r;
+                const wc = c + d.c;
+                if (wr > 0 && wr < mazeRows - 1 && wc > 0 && wc < mazeCols - 1 && grid[wr][wc] === 1) {
+                    list.push({r: wr, c: wc, dr: d.dr, dc: d.dc});
+                }
+            });
+        }
+
+        // Game Loop UI Clock Updaters
+        function updateTimerLoop() {
+            if (!gameRunning) return;
+            const elapsed = ((performance.now() - startTime) / 1000).toFixed(1);
+            timerVal.textContent = elapsed + 's';
+            animationFrameId = requestAnimationFrame(updateTimerLoop);
+            draw();
+        }
+
+        // High-performance canvas drawing loop 
+        function draw() {
+            const viewWidth = canvas.width / window.devicePixelRatio;
+            const cellW = viewWidth / mazeCols;
+            const cellH = viewWidth / mazeRows;
+
+            ctx.clearRect(0, 0, viewWidth, viewWidth);
+
+            // Render walls structural grid geometry arrays
+            for (let r = 0; r < mazeRows; r++) {
+                for (let c = 0; c < mazeCols; c++) {
+                    if (grid[r][c] === 1) {
+                        ctx.fillStyle = '#1e293b';
+                        ctx.fillRect(c * cellW, r * cellH, cellW + 0.5, r * cellH + 0.5); // overlapping buffer resolves pixel scaling gaps
+                    }
+                }
+            }
+
+            // Draw Exit Gateway
+            ctx.fillStyle = '#ef4444';
+            ctx.shadowBlur = 12;
+            ctx.shadowColor = '#ef4444';
+            ctx.fillRect(exit.x * cellW + cellW * 0.15, exit.y * cellH + cellH * 0.15, cellW * 0.7, cellH * 0.7);
+
+            // Draw Neon Hero Character Node
+            ctx.fillStyle = '#10b981';
+            ctx.shadowColor = '#10b981';
+            ctx.shadowBlur = 10;
+            ctx.beginPath();
+            ctx.arc((player.x + 0.5) * cellW, (player.y + 0.5) * cellH, Math.min(cellW, cellH) * 0.35, 0, Math.PI * 2);
+            ctx.fill();
+            
+            // Clean global shadows to prevent rendering drag cycles
+            ctx.shadowBlur = 0;
+        }
+
+        function attemptMove(dx, dy) {
+            if (!gameRunning) return;
+            const nextX = player.x + dx;
+            const nextY = player.y + dy;
+
+            if (nextX >= 0 && nextX < mazeCols && nextY >= 0 && nextY < mazeRows) {
+                if (grid[nextY][nextX] === 0) {
+                    player.x = nextX;
+                    player.y = nextY;
+                    draw();
+                    checkWinCondition();
+                }
+            }
+        }
+
+        function checkWinCondition() {
+            if (player.x === exit.x && player.y === exit.y) {
+                gameRunning = false;
+                cancelAnimationFrame(animationFrameId);
+                const finalTime = ((performance.now() - startTime) / 1000).toFixed(1);
+                timeSummary.textContent = `Completed Level ${currentLevel} in ${finalTime} seconds!`;
+                winScreen.classList.remove('hidden');
+            }
+        }
+
+        // Hardware Interaction Handling Vector Mappings (Desktop keyboard fallback)
+        window.addEventListener('keydown', (e) => {
+            if (['ArrowUp', 'KeyW'].includes(e.code)) attemptMove(0, -1);
+            if (['ArrowDown', 'KeyS'].includes(e.code)) attemptMove(0, 1);
+            if (['ArrowLeft', 'KeyA'].includes(e.code)) attemptMove(-1, 0);
+            if (['ArrowRight', 'KeyD'].includes(e.code)) attemptMove(1, 0);
+        });
+
+        // Touch Mechanics Gesture Event Dispatch Bindings
+        window.addEventListener('touchstart', (e) => {
+            touchStartX = e.touches[0].clientX;
+            touchStartY = e.touches[0].clientY;
+        }, { passive: true });
+
+        window.addEventListener('touchend', (e) => {
+            if (!gameRunning) return;
+            
+            const diffX = e.changedTouches[0].clientX - touchStartX;
+            const diffY = e.changedTouches[0].clientY - touchStartY;
+
+            // Sort logic parameters to deduce largest dominant gesture orientation plane
+            if (Math.max(Math.abs(diffX), Math.abs(diffY)) < SWIPE_THRESHOLD) return;
+
+            if (Math.abs(diffX) > Math.abs(diffY)) {
+                // Horizontal tracking execution
+                attemptMove(diffX > 0 ? 1 : -1, 0);
+            } else {
+                // Vertical tracking execution
+                attemptMove(0, diffY > 0 ? 1 : -1);
+            }
+        }, { passive: true });
+
+        // Default initial viewport execution setups
+        resizeCanvas();
+    </script>
+</body>
+</html>
